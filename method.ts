@@ -1,109 +1,81 @@
-/*
- * METHOD · the heart of your agent: what it does with the data.
- * This implementation pulls the wallet data, maps each transfer to the
- * USD price at the time of the transfer, and calculates the net USD
- * change over the last 30 days, 90 days, and since inception. It also
- * reports the current unrealized PnL based on the latest token prices.
- */
-import { fetchData, Tx, PricePoint, Data } from "./data.js";
-import { render, type Findings } from "./report.js";
+import { fetchData, type Rpc } from "./data.js";
+import { render } from "./report.js";
 
-/** Find the price point that is closest but not after the given timestamp */
-function findPriceAt(priceHistory: PricePoint[], ts: number): number {
-  // priceHistory is sorted by timestamp ascending
-  let low = 0;
-  let high = priceHistory.length - 1;
-  while (low <= high) {
-    const mid = Math.floor((low + high) / 2);
-    const midTs = priceHistory[mid].timestamp;
-    if (midTs === ts) return priceHistory[mid].priceUsd;
-    if (midTs < ts) low = mid + 1;
-    else high = mid - 1;
-  }
-  // If ts is before the first point, use the earliest price
-  if (high < 0) return priceHistory[0].priceUsd;
-  // Otherwise use the last price before ts
-  return priceHistory[high].priceUsd;
+export function formatEth(wei: bigint): string {
+  const sign = wei < 0n ? "-" : "";
+  const n = wei < 0n ? -wei : wei;
+  const unit = 10n ** 18n;
+
+  const fraction = (n % unit)
+    .toString()
+    .padStart(18, "0")
+    .replace(/0+$/, "");
+
+  return sign +
+    (n / unit).toString() +
+    (fraction ? "." + fraction : "");
 }
 
-/** Convert a raw amount string to a number using the token's decimals.
- * For ETH we assume 18 decimals, for ERC‑20 we use 18 as a safe default.
- * In a real agent you would query the token's decimals, but that adds
- * complexity and is not required for a demo.
- */
-function amountToNumber(raw: string, decimals: number = 18): number {
-  return Number(raw) / Math.pow(10, decimals);
-}
+export async function run(
+  request: string,
+  rpc?: Rpc
+): Promise<string> {
+  const {
+    address,
+    current,
+    previous
+  } = await fetchData(request, rpc);
 
-/** Calculate net USD change for a set of transactions and a price history map */
-function calculateNetUsd(txs: Tx[], prices: Record<string, PricePoint[]>): {
-  totalIn: number;
-  totalOut: number;
-  net: number;
-} {
-  let totalIn = 0;
-  let totalOut = 0;
-  for (const tx of txs) {
-    const priceHist = prices[tx.token];
-    if (!priceHist) continue; // skip if no price data
-    const priceAt = findPriceAt(priceHist, tx.timestamp);
-    const amt = amountToNumber(tx.amount);
-    const usd = amt * priceAt;
-    if (tx.to.toLowerCase() === tx.from.toLowerCase()) continue; // ignore self‑transfers
-    if (tx.to.toLowerCase() === tx.from.toLowerCase()) continue;
-    // Determine direction relative to the wallet address
-    const isIn = tx.to.toLowerCase() === tx.from.toLowerCase();
-    if (isIn) totalIn += usd;
-    else totalOut += usd;
-  }
-  return { totalIn, totalOut, net: totalIn - totalOut };
-}
-
-/** Main entry: given a request string, extract the wallet address and pull data. */
-export async function run(request: string): Promise<string> {
-  const data = await fetchData(request);
-  const now = Math.floor(Date.now() / 1000);
-  const periods = [
-    { name: "30 days", start: now - 30 * 24 * 60 * 60 },
-    { name: "90 days", start: now - 90 * 24 * 60 * 60 },
-    { name: "since inception", start: 0 },
+  const numbers = [
+    "Address: " + address,
+    "Finalized block: " + current.block,
+    "Block time: " + current.timestamp,
+    "Native ETH balance: " +
+      formatEth(current.balance) + " ETH",
+    "Account nonce: " + current.nonce,
   ];
 
-  const points: string[] = [];
-  const evidence: string[] = [];
+  const evidence = [
+    "Ethereum mainnet",
+    current.hash,
+    "eth_getBlockByNumber",
+    "eth_getBalance",
+    "eth_getTransactionCount",
+  ];
 
-  for (const p of periods) {
-    const txsInPeriod = data.transactions.filter(t => t.timestamp >= p.start && t.timestamp <= now);
-    const { net } = calculateNetUsd(txsInPeriod, data.tokenPrices);
-    points.push(`Net USD change over ${p.name}: $${net.toFixed(2)}`);
+  if (previous) {
+    numbers.push(
+      "Earlier block: " +
+        previous.block + " at " + previous.timestamp,
+
+      "Earlier ETH balance: " +
+        formatEth(previous.balance) + " ETH",
+
+      "Net ETH balance change: " +
+        formatEth(current.balance - previous.balance) +
+        " ETH",
+
+      "Nonce change: " +
+        (current.nonce - previous.nonce),
+    );
+
+    evidence.push(
+      previous.hash,
+      "eth_getBalance",
+      "Difference of balances",
+      "Difference of nonces"
+    );
   }
 
-  // Current unrealized PnL: value of holdings at latest price minus total inflow
-  const holdings: Record<string, number> = {};
-  for (const tx of data.transactions) {
-    const amt = amountToNumber(tx.amount);
-    if (tx.to.toLowerCase() === tx.from.toLowerCase()) continue;
-    const isIn = tx.to.toLowerCase() === tx.from.toLowerCase();
-    if (isIn) holdings[tx.token] = (holdings[tx.token] ?? 0) + amt;
-    else holdings[tx.token] = (holdings[tx.token] ?? 0) - amt;
-  }
-  let currentValue = 0;
-  for (const [token, amt] of Object.entries(holdings)) {
-    const priceHist = data.tokenPrices[token];
-    if (!priceHist) continue;
-    const latestPrice = priceHist[priceHist.length - 1].priceUsd;
-    currentValue += amt * latestPrice;
-  }
-  points.push(`Current unrealized PnL: $${currentValue.toFixed(2)}`);
+  numbers.push(
+    "Not PnL: balance changes include transfers, fees " +
+    "and other state changes. No ERC-20, USD or " +
+    "trading performance calculation."
+  );
 
-  // Fear & Greed reference
-  points.push(`Fear & Greed index: ${data.fearGreed}`);
-
-  const findings: Findings = {
-    title: `Wallet performance for ${data.address}`,
-    points,
-    evidence,
-    data,
-  };
-  return render(findings);
+  return render({
+    verdict: "Ethereum wallet balance report",
+    numbers,
+    evidence
+  });
 }
