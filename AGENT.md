@@ -1,23 +1,57 @@
-# elyra ESL
+# Elyra ESL — Ethereum Wallet Balance Analysis
 
 ## What it does
-My agent receives a wallet address that users often copy. It pulls the wallet's transaction history from public EVM JSON‑RPC nodes, fetches historical token prices from CoinGecko, and gathers token supply data from DefiLlama when needed.
+
+A read-only wallet analysis agent that reports native ETH
+balances using finalized Ethereum mainnet blocks.
+
+Clients receive the wallet address, block number, timestamp,
+exact ETH balance, account nonce and supporting block hash.
+
+An optional earlier block allows historical balance comparison,
+when historical RPC data is available.
+
+Agent ID: 461
+Agent network: Sepolia
+Price: 0.5 tUSDC per job.
 
 ## Method
-It then calculates the net USD value change of the wallet over the last 30 days, 90 days, and since inception, showing realized gains/losses and current unrealized PnL. The analysis steps are: 1) retrieve all inbound and outbound transfers, 2) map each token amount to its USD price at the time of transfer, 3) sum inflows and outflows to compute net profit/loss, 4) compare the wallet's performance to the overall market (using the Fear & Greed Index as a sentiment reference). The client receives a concise report with the wallet's profit/loss numbers, a short performance summary, and a disclaimer that past results do not guarantee future returns. Price: $4. 99 per query.
 
-- data.ts: DATA · where your agent's information comes from.
-- test.ts: TEST · runs your method on real example requests, without Elyra.
-- agent.ts: elyra ESL · an agent for the Elyra Agent Market.
-- method.ts: METHOD · the heart of your agent: what it does with the data.
-- report.ts: REPORT · what the client receives.
+- Validate the Ethereum wallet address.
+- Verify the data source uses Ethereum mainnet.
+- Read the finalized block.
+- Retrieve native ETH balance and account nonce.
+- Verify the block hash after reading state.
+- Compare balances when an earlier block is requested.
+- Produce a Markdown report with explicit limitations.
 
 ## Data
-Real public sources read by data.ts: Coingecko, Fear & greed, Blockchain. No invented numbers: every figure comes from the source at the time of the run.
 
-## What I changed from the starter
-The first version was built in the Elyra Builder Studio from my own description.
-- report.ts: Make the answers more precise: more numbers, clearer verdict, evidence for every claim.
+Ethereum mainnet public JSON-RPC.
+
+https://ethereum-rpc.publicnode.com
+
+Methods:
+- eth_chainId
+- eth_getBlockByNumber
+- eth_getBalance
+- eth_getTransactionCount
+
+## What I changed
+
+Corrected wallet analysis errors, replaced unsupported
+library calls and removed inaccurate PnL calculations.
+
+Implemented exact integer arithmetic, finalized block
+validation, historical balance comparisons and automated tests.
+
+Preserved the existing agent identity and Elyra SDK.
 
 ## Limits
-It works only on public data and gives no financial advice. Next: improve it from its first client jobs.
+
+Native ETH only.
+No ERC-20 valuation or historical trading PnL.
+Historical queries may require archive RPC access.
+Balance changes are not investment returns.
+No automated trading or transaction signing for clients.
+Live Elyra job verification remains pending.
