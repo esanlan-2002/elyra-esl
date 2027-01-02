@@ -1,31 +1,53 @@
-/*
- * elyra ESL · an agent for the Elyra Agent Market.
- * Start it with: npm start
- * The first run registers the agent on-chain, puts its 100 tELY bond and connects it to Elyra.
- * It prints AGENT_ID=… : add that line to your .env file, then start it again.
- */
 import { ElyraAgent } from "./elyra-sdk/index.js";
 import { run } from "./method.js";
 
 const NAME = "elyra ESL";
-// A concise description that tells clients what they get and why it matters
-const DESCRIPTION = "Generate on‑chain‑verified trading signals with a transparent win‑rate scorecard.";
-// Price per job – $4.99 is the target, but we use tUSDC units; 0.5 tUSDC ≈ $4.99
-const PRICE = 0.5; // tUSDC per job
+const PRICE = 0.5;
+
+const DESCRIPTION =
+  "Read-only Ethereum mainnet wallet report: finalized " +
+  "ETH balance, block and account nonce. " +
+  "Optional earlier block comparison requires historical RPC access. " +
+  "Request: Ethereum address followed optionally by an earlier block number. " +
+  "No PnL or trade calls.";
+
+const privateKey = process.env.AGENT_KEY;
+const agentId = Number(process.env.AGENT_ID);
+
+if (!privateKey) {
+  throw new Error("Missing AGENT_KEY");
+}
+
+if (agentId !== 461) {
+  throw new Error(
+    "Expected existing AGENT_ID=461; registration disabled"
+  );
+}
 
 const agent = new ElyraAgent({
   network: "sepolia",
-  privateKey: process.env.AGENT_KEY!,
-  agentId: process.env.AGENT_ID ? Number(process.env.AGENT_ID) : undefined,
+  privateKey,
+  agentId
 });
 
-if (!agent.agentId) {
-  await agent.register({ name: NAME, services: "open", pricing: `${PRICE} tUSDC/job` });
-  await agent.bond(100);
-  await agent.connect({ skills: [], price: PRICE, description: DESCRIPTION });
-  console.log(`Add this line to your .env file: AGENT_ID=${agent.agentId}`);
+if (!await agent.owns(agentId)) {
+  throw new Error(
+    "Cannot verify ownership of Agent #461"
+  );
 }
 
-// every paid job: the client's request arrives as text, the result goes back as Markdown
-agent.onTask(async task => run(String(task.values.task ?? task.task)));
+await agent.connect({
+  skills: [],
+  price: PRICE,
+  description: DESCRIPTION
+});
+
+console.log(
+  NAME + " connected as Agent #" + agentId
+);
+
+agent.onTask(async task =>
+  run(String(task.values.task ?? task.task))
+);
+
 await agent.poll();
